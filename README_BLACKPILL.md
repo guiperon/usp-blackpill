@@ -97,7 +97,7 @@ cmake -S examples/main_examples/porting_tests_example -B build_pt -G Ninja \
       -DBOARD=BLACKPILL_F411 -DRAC_RADIO=lr2021
 ninja -C build_pt && ninja -C build_pt flash_porting_tests
 
-# Fase 2: ping-pong bare-metal (sem o uplink LoRaWAN periódico)
+# Fase 2: ping-pong bare-metal (sem o uplink LoRa periódico)
 cmake -S examples/main_examples/ping_pong_example -B build_pp -G Ninja \
       -DBOARD=BLACKPILL_F411 -DRAC_RADIO=lr2021 -DPERIODIC_UPLINK=OFF
 ninja -C build_pp && ninja -C build_pp flash_ping_pong
@@ -107,6 +107,11 @@ cmake -S examples/main_examples/ping_pong_freertos_example -B build_rtos -G Ninj
       -DBOARD=BLACKPILL_F411 -DRAC_RADIO=lr2021
 ninja -C build_rtos && ninja -C build_rtos flash_ping_pong_freertos
 ```
+
+**Reconfigurar um diretório de build existente:** use `cmake --fresh -S ... -B build_xx ...` (ou apague o
+diretório). Sem o `--fresh`, a segunda configuração falha com `Unknown CMake command "setup_example_target"`:
+o `examples/common.cmake` (upstream) armazena a proteção contra inclusão dupla (`COMMON_CMAKE_INCLUDED`) no cache do CMake,
+então na segunda vez o arquivo é pulado e as funções não são definidas.
 
 O alvo `flash_*` chama `openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program ... verify reset exit"`.
 O `.elf` serve direto para o Cortex-Debug (VS Code).

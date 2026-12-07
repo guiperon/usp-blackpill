@@ -4,7 +4,8 @@ Port of Semtech USP v1.2.1 to the WeAct Black Pill (STM32F411CEU6). Read README_
 
 ## Build (always from the repo root, one build dir per example)
 - Board/radio: `-DBOARD=BLACKPILL_F411 -DRAC_RADIO=lr2021`, generator Ninja.
-- Porting tests: `cmake -S examples/main_examples/porting_tests_example -B build_pt -G Ninja -DBOARD=BLACKPILL_F411 -DRAC_RADIO=lr2021 && ninja -C build_pt`
+- Porting tests: `cmake --fresh -S examples/main_examples/porting_tests_example -B build_pt -G Ninja -DBOARD=BLACKPILL_F411 -DRAC_RADIO=lr2021 && ninja -C build_pt`
+- Always configure with `--fresh`: upstream `common.cmake` caches its include guard, so re-configuring an existing build dir otherwise fails with `Unknown CMake command "setup_example_target"`.
 - FreeRTOS ping-pong: same with `ping_pong_freertos_example` / `build_rtos` (it forces `USE_FREERTOS=ON`; never mix with bare-metal examples in one build dir).
 - Flash: `ninja -C <build> flash_<target>` (OpenOCD + ST-Link). Serial trace: USART2 PA2, 115200 8N1.
 

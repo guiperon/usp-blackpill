@@ -1,0 +1,2 @@
+# CMake build directories (one per example, see README_BLACKPILL.md)
+build*/
