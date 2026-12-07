@@ -73,7 +73,7 @@ Por isso os nomes de rede da placa continuam `LR1121_*`.
 | PB6 | GPIO (reset) | LR1121_RESET | RESET (10) |
 | PB8 | GPIO (entrada) | LR1121_BUSY | BUSY (9) |
 | PB9 | EXTI9, borda de subida | LR1121_IRQ | **DIO11** (3) |
-| PA8 / PB0 | GPIO, mantidos em nível alto | TEMP1_SSEL / TEMP2_SSEL | (termopares no mesmo SPI) |
+| PA8 / PB0 | GPIO, mantidos em nível alto | TEMP1_SSEL / TEMP2_SSEL | — (CS de outros periféricos no mesmo SPI, mantidos desselecionados) |
 | PA2 / PA3 | USART2 TX/RX (trace, 115200 8N1) | UART_AT_TX / UART_AT_RX | — (FTDI via diodos) |
 | PB12 / PB13 / PB14 | LED TX / RX / SCAN (ativos em alto) | LED1 / LED2 / LED3 | — |
 | PA0 | KEY da Black Pill (vira manager) | OUT1_3V3 | — |
@@ -152,7 +152,6 @@ o heap livre e a folga de pilha das tarefas. Use isso para dimensionar as pilhas
 ## 5. Pendências e pontos de atenção (TODO)
 
 ### 5.1 Barramento SPI compartilhado
-- **Termopares (J1/J2):** compartilham SCLK e MISO com o rádio. Os CS deles (PA8, PB0) ficam em nível alto desde o boot. Se os módulos de termopar forem MAX6675 (máx. ~4 MHz), a leitura vai exigir baixar a velocidade do SPI (hoje 12 MHz) e usar um mutex de barramento compartilhado com o rádio.
 - **ESP32-C6 (M1):** está ligado às mesmas redes (SPI, reset, BUSY, IRQ, UART, saídas). **Não monte a Black Pill e o ESP32-C6 ao mesmo tempo**: seriam dois mestres no mesmo barramento.
 - **PA0 (KEY) também é a rede OUT1_3V3.** Hoje é só entrada com pull-up, o que é inofensivo. Se um laboratório futuro usar o PA0 como saída, apertar o KEY vai curto-circuitar a saída com o GND.
 
