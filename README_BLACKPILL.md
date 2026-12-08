@@ -82,6 +82,7 @@ Observações:
 - PB3, PB4 e PA15 são pinos de JTAG depois do reset, e o firmware os reconfigura. O SWD (PA13/PA14) continua funcionando; o SWO (PB3) é perdido.
 - O BSP (`ral_lr20xx_bsp.c`, bloco `BLACKPILL_F411`) põe **todas** as IRQs do rádio no DIO11. O DIO7 e o DIO8 não estão ligados na placa.
 - O Core2021 usa cristal passivo de 32 MHz (`RAL_XOSC_CFG_XTAL`, o padrão do BSP) e não tem RF switch: as antenas Sub-GHz e 2,4 GHz têm conectores separados. **Use o conector LoRa_ANT (Sub-GHz).**
+- Com a capacitância de carga padrão do LR2021, o cristal fica em ~-38 ppm (-35 kHz em 915,2 MHz, medido nas duas placas com um RTL-SDR calibrado). O BSP aplica o trim mínimo (`LR20XX_XTAL_TRIM_XTA`/`XTB` = 0, via `lr20xx_system_configure_xosc()`), o que leva a ~-18 ppm (-16 a -17 kHz). Não dá para ir além: a própria capacitância do módulo limita. O erro restante está dentro da tolerância de ±BW/4 do LoRa (±31 kHz em BW125). Para outra placa, sobrescreva com `CFLAGS="-DLR20XX_XTAL_TRIM_XTA=<n> -DLR20XX_XTAL_TRIM_XTB=<n>"` (0..47, 0,47 pF por passo).
 
 Para mudar a pinagem, edite o bloco `BLACKPILL_F411` em `examples/modem_pinout.h`.
 

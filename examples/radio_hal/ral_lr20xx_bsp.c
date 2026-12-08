@@ -41,6 +41,18 @@
 #include <stdint.h>
 #include "lr20xx_radio_common.h"
 #include "lr20xx_system_types.h"
+#if defined( BLACKPILL_F411 )
+#include "lr20xx_system.h"
+// LabSC board (Waveshare Core2021): with the chip's default load capacitance the 32 MHz crystal runs ~-38 ppm
+// (-35 kHz at 915.2 MHz, both boards, measured with a calibrated RTL-SDR). The minimum trim (0/0) brings it to
+// ~-17.6 ppm (-16 kHz); the module's own load capacitance prevents going higher. Override with -D... at build time.
+#ifndef LR20XX_XTAL_TRIM_XTA
+#define LR20XX_XTAL_TRIM_XTA 0
+#endif
+#ifndef LR20XX_XTAL_TRIM_XTB
+#define LR20XX_XTAL_TRIM_XTB 0
+#endif
+#endif
 #include "lr20xx_pa_pwr_cfg.h"
 #include "ral_lr20xx_bsp.h"
 #include "radio_utilities.h"
@@ -520,6 +532,11 @@ void ral_lr20xx_bsp_get_xosc_cfg( const void* context, ral_xosc_cfg_t* xosc_cfg,
     *xosc_cfg             = RAL_XOSC_CFG_XTAL;
     *supply_voltage       = LR20XX_SYSTEM_TCXO_CTRL_1_8V;
     *startup_time_in_tick = 0;  // lr20xx_radio_common_convert_time_in_ms_to_rtc_step(10);
+#if defined( BLACKPILL_F411 )
+    // Called once from ral_lr20xx_init() right after reset (STDBY_RC, XOSC off): trim the 32 MHz crystal load
+    // capacitors. Each LSB adds 0.47 pF (XTA min 11.3 pF, XTB min 10.1 pF, max 47). Fewer pF -> higher frequency.
+    lr20xx_system_configure_xosc( context, LR20XX_XTAL_TRIM_XTA, LR20XX_XTAL_TRIM_XTB, 0 );
+#endif
 }
 
 void ral_lr20xx_bsp_get_lora_cad_det_peak( const void* context, ral_lora_sf_t sf, ral_lora_cad_symbs_t nb_symbol,
