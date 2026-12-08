@@ -191,7 +191,15 @@ Sleep, então o alarme do RTC dispara na hora certa. Esperas curtas (< `HAL_STOP
 - **O consumo não foi medido.** Com `HW_DEBUG_PROBE = 1` (o padrão do laboratório), o DBGMCU mantém clocks
   ligados no STOP para o SWD continuar funcionando, e o consumo real fica bem acima do datasheet. Para medir,
   compile com `-DHW_DEBUG_PROBE=0`. Nesse caso, o OpenOCD pode não conseguir conectar com a placa em STOP:
-  grave segurando o NRST (ou com `connect_assert_srst`).
+  grave segurando o NRST (ou com `connect_assert_srst`). **Pendente:** medir o consumo. Cuidados:
+  - O `DBGMCU_CR` só volta a zero com um power-on reset, e o script `stm32f4x.cfg` do OpenOCD liga esses bits de
+    novo a cada conexão. Depois de gravar, **desligue e religue a alimentação** antes de medir. (Hoje o firmware
+    só liga os bits quando `HW_DEBUG_PROBE = 1`; ele não os desliga quando `HW_DEBUG_PROBE = 0`.)
+  - Sem multímetro de µA, um medidor USB simples (resolução de 1 mA) já mostra a diferença entre um build com
+    `-DHAL_LOW_POWER_MODE=0` (só Sleep, ~10+ mA no MCU) e o build padrão com STOP.
+  - A corrente da placa inclui o LED de alimentação (~1–2 mA), o regulador, o conversor USB-serial e o LR2021.
+    O número que interessa é a diferença entre os dois builds. Para ver os µA do próprio MCU, alimente direto o
+    3,3 V e desligue o LED.
 - O IWDG continua contando no STOP (~32 s). Os laços bare-metal dormem no máximo 1 s, e o FreeRTOS limita o
   tickless a 10 s.
 
