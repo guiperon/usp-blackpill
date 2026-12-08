@@ -46,7 +46,7 @@ git diff --stat v1.2.1 -- . ':!examples/mcu_drivers' ':!examples/rtos'   # só o
 | Base de tempo | RTC + LSE | RTC + LSE (mesmo IP RTCv2) | `smtc_hal_rtc.c` praticamente igual; se o LSE não partir, cai para LSI e avisa no trace |
 | Timer do modem | LPTIM1 | **não tem LPTIM** | `smtc_hal_lp_timer.c` usa **TIM5 32 bits a 10 kHz** (100 µs/tick, one-pulse) |
 | Baixo consumo | STOP2 | TIM5 para no STOP | só **Sleep (WFI)**; RTC wake-up continua funcionando |
-| RNG | periférico RNG | **não tem RNG** | xoshiro128** semeado pelo UID de 96 bits + jitter (DWT/RTC/SysTick). **Não é criptográfico** |
+| RNG | periférico RNG | **não tem RNG** | xoshiro128** semeado pelo UID de 96 bits + jitter (DWT/RTC/SysTick) + 128 bits do gerador do LR2021 na inicialização do rádio. **Não é criptográfico** |
 | Flash (contextos) | páginas de 2 KB | setores de 16/64/128 KB | 2 KB "virtuais" no **setor 7** (0x0806_0000, reservado no linker) com shadow de 8 KB em RAM |
 | `hal_mcu_wait_us` | laço de NOP calibrado a 80 MHz | — | contador de ciclos DWT |
 | SPI do rádio | SPI1 + DMA | SPI1 | polling (o `lr20xx_hal.c` não usa DMA), 12 MHz |
@@ -165,8 +165,11 @@ horas o radio planner pode perder um deadline. Há duas saídas:
 - executar o apagamento a partir da RAM.
 
 ### 5.3 RNG sem hardware
-O RNG atual serve para backoff, canal e DevNonce em laboratório. Para algo melhor, alimente
-`hal_rng_add_entropy()` com amostras de RSSI do rádio.
+Feito: a cada `ral_init()`, o BSP (`ral_lr20xx_bsp.c`, bloco `BLACKPILL_F411`) lê 4 × 32 bits do gerador
+aleatório do próprio LR2021 (`lr20xx_system_get_random_number()`, ruído do PLL e do ADC) e os mistura no
+xoshiro128** com `hal_rng_add_entropy()`. A leitura acontece em contexto de tarefa, com o rádio em standby, e nunca
+a partir de uma ISR. Isso basta para backoff, canal e DevNonce, mas o gerador continua **não sendo criptográfico**
+(nem o do LR2021 é).
 
 ### 5.4 Trace em UART
 O trace sai pela USART2 (PA2), o que exige um adaptador USB-serial. Levar o trace para a USB CDC

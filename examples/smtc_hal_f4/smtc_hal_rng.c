@@ -10,8 +10,8 @@
  * and stirs the DWT cycle counter in at every call.
  *
  * Good enough for LoRa/LoRaWAN back-off, channel selection and DevNonce in a lab.
- * NOT a cryptographic RNG. For a stronger seed, feed radio noise with hal_rng_add_entropy()
- * (e.g. RSSI samples taken in RX) - TODO on the application side.
+ * NOT a cryptographic RNG. At radio init the LR2021 BSP (ral_lr20xx_bsp.c, BLACKPILL_F411) mixes in 128 bits from
+ * the radio's own random generator (PLL + ADC noise) through hal_rng_add_entropy().
  *
  * The Clear BSD License
  * Copyright Semtech Corporation 2021. All rights reserved.

@@ -43,6 +43,7 @@
 #include "lr20xx_system_types.h"
 #if defined( BLACKPILL_F411 )
 #include "lr20xx_system.h"
+#include "smtc_hal_rng.h"
 // LabSC board (Waveshare Core2021): with the chip's default load capacitance the 32 MHz crystal runs ~-38 ppm
 // (-35 kHz at 915.2 MHz, both boards, measured with a calibrated RTL-SDR). The minimum trim (0/0) brings it to
 // ~-17.6 ppm (-16 kHz); the module's own load capacitance prevents going higher. Override with -D... at build time.
@@ -536,6 +537,20 @@ void ral_lr20xx_bsp_get_xosc_cfg( const void* context, ral_xosc_cfg_t* xosc_cfg,
     // Called once from ral_lr20xx_init() right after reset (STDBY_RC, XOSC off): trim the 32 MHz crystal load
     // capacitors. Each LSB adds 0.47 pF (XTA min 11.3 pF, XTB min 10.1 pF, max 47). Fewer pF -> higher frequency.
     lr20xx_system_configure_xosc( context, LR20XX_XTAL_TRIM_XTA, LR20XX_XTAL_TRIM_XTB, 0 );
+
+    // The F411 has no hardware RNG (smtc_hal_rng.c is a PRNG seeded from the UID + boot jitter). Mix 128 bits from the
+    // LR2021's own generator (PLL + ADC noise; the chip enters FS by itself and returns to standby) into its state.
+    // Done here because this runs once, in task context, with the radio in standby - never from an ISR.
+    for( int i = 0; i < 4; i++ )
+    {
+        uint32_t sample;
+        if( lr20xx_system_get_random_number(
+                context, LR20XX_SYSTEM_RANDOM_ENTROPY_SOURCE_PLL | LR20XX_SYSTEM_RANDOM_ENTROPY_SOURCE_ADC,
+                &sample ) == LR20XX_STATUS_OK )
+        {
+            hal_rng_add_entropy( sample );
+        }
+    }
 #endif
 }
 
