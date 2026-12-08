@@ -313,10 +313,10 @@ static void rtc_alarm_program( const uint64_t at )
     RTC->WPR = 0xFF;
 
     // The comparator misses a match that is less than 2 ticks away when the alarm is enabled (bench, 2026-12-08:
-    // 3-5 of 1000 timers of 1-3 ms were lost - postponed by 24 h - each time the target was 1 tick away). In that case (only for
-    // 1-2 ms timers, or when a tick boundary falls during programming) wait for `at` - at most one tick, ~1 ms -
-    // and raise the IRQ by software: never early, never lost. A hardware match on top of it is harmless: the ISR
-    // disarms the alarm on the first run.
+    // 3-5 of 1000 timers of 1-3 ms were lost - postponed by 24 h - each time the target was 1 tick away).
+    // In that case (only 1-2 ms timers, or a tick boundary falling during programming) wait for `at` - at most one
+    // tick, ~1 ms - and raise the IRQ by software: never early, never lost. A hardware match on top of it is
+    // harmless: the ISR disarms the alarm on the first run.
     if( rtc_get_timestamp_in_ticks( ) + 1U >= at )
     {
         while( rtc_get_timestamp_in_ticks( ) < at )
@@ -329,7 +329,8 @@ static void rtc_alarm_program( const uint64_t at )
 static void rtc_alarm_arm_next_segment( const uint64_t now )
 {
     const uint64_t remaining = rtc_alarm_target - now;
-    rtc_alarm_program( now + ( ( remaining > RTC_ALARM_MAX_SEGMENT_TICKS ) ? RTC_ALARM_MAX_SEGMENT_TICKS : remaining ) );
+    const uint64_t segment   = ( remaining > RTC_ALARM_MAX_SEGMENT_TICKS ) ? RTC_ALARM_MAX_SEGMENT_TICKS : remaining;
+    rtc_alarm_program( now + segment );
 }
 
 void hal_rtc_alarm_start_ms( const uint32_t milliseconds, void ( *callback )( void ) )

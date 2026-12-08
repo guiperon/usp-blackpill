@@ -120,12 +120,14 @@ static void status_task( void* arg )
         hal_mcu_get_lp_stats( &lp );
         const uint32_t uptime_s = smtc_modem_hal_get_time_in_s( );
 
-        SMTC_HAL_TRACE_INFO( "[status] uptime %lu s | heap free %u B (min %u B) | stack free: radio %u W, status %u W\n",
+        SMTC_HAL_TRACE_INFO( "[status] uptime %lu s | heap free %u B (min %u B) | "
+                             "stack free: radio %u W, status %u W\n",
                              ( unsigned long ) uptime_s, ( unsigned ) xPortGetFreeHeapSize( ),
                              ( unsigned ) xPortGetMinimumEverFreeHeapSize( ),
                              ( unsigned ) uxTaskGetStackHighWaterMark( radio_task_handle ),
                              ( unsigned ) uxTaskGetStackHighWaterMark( status_task_handle ) );
-        SMTC_HAL_TRACE_INFO( "[lowpower] STOP %lu (confirmed %lu) | in STOP %lu s (%lu%%) | sleep %lu | max wake-up %lu us\n",
+        SMTC_HAL_TRACE_INFO( "[lowpower] STOP %lu (confirmed %lu) | in STOP %lu s (%lu%%) | sleep %lu | "
+                             "max wake-up %lu us\n",
                              ( unsigned long ) lp.stop_count, ( unsigned long ) lp.stop_confirmed,
                              ( unsigned long ) ( lp.stop_ticks >> 10 ),
                              ( unsigned long ) ( ( uptime_s > 0 ) ? ( ( lp.stop_ticks >> 10 ) * 100U / uptime_s ) : 0 ),
