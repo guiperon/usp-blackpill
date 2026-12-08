@@ -44,14 +44,14 @@ git diff --stat v1.2.1 -- . ':!examples/mcu_drivers' ':!examples/rtos'   # só o
 |---|---|---|---|
 | Clock | HSI → PLL 80 MHz | HSE 25 MHz | PLL 96 MHz (PLLQ = 48 MHz, pronto para USB) |
 | Base de tempo | RTC + LSE | RTC + LSE (mesmo IP RTCv2) | `smtc_hal_rtc.c` praticamente igual; se o LSE não partir, cai para LSI e avisa no trace |
-| Timer do modem | LPTIM1 | **não tem LPTIM** | `smtc_hal_lp_timer.c` usa **TIM5 32 bits a 10 kHz** (100 µs/tick, one-pulse) |
-| Baixo consumo | STOP2 | TIM5 para no STOP | só **Sleep (WFI)**; RTC wake-up continua funcionando |
+| Timer do modem | LPTIM1 | **não tem LPTIM** | **Alarme A do RTC** (LSE, 1/1024 s por tick, continua rodando no STOP). Medido pelo próprio RTC, o callback chega entre +0 e +1 ms. O TIM2 continua para o `HAL_LP_TIMER_ID_2` (só SX127x) |
+| Baixo consumo | STOP2 | não tem STOP2 | **STOP** com regulador de baixo consumo e flash desligada. Sai do STOP 3 ms antes do prazo/timer, religa HSE+PLL (~0,6 ms) e termina em Sleep. No FreeRTOS: tickless idle |
 | RNG | periférico RNG | **não tem RNG** | xoshiro128** semeado pelo UID de 96 bits + jitter (DWT/RTC/SysTick) + 128 bits do gerador do LR2021 na inicialização do rádio. **Não é criptográfico** |
 | Flash (contextos) | páginas de 2 KB | setores de 16/64/128 KB | 2 KB "virtuais" no **setor 7** (0x0806_0000, reservado no linker) com shadow de 8 KB em RAM |
 | `hal_mcu_wait_us` | laço de NOP calibrado a 80 MHz | — | contador de ciclos DWT |
 | SPI do rádio | SPI1 + DMA | SPI1 | polling (o `lr20xx_hal.c` não usa DMA), 12 MHz |
 | GPIO | AHB2 | AHB1 | base de endereço trocada |
-| Prioridades NVIC | 0/1 | — | `HAL_IRQ_PRIO_MODEM = 6` para EXTI e TIM5 (mesma prioridade → não aninham; ≥ 5 por causa do FreeRTOS) |
+| Prioridades NVIC | 0/1 | — | `HAL_IRQ_PRIO_MODEM = 6` para o EXTI do rádio e o alarme do RTC (mesma prioridade → não aninham; ≥ 5 por causa do FreeRTOS) |
 | Watchdog | IWDG | IWDG | igual, mas **congelado durante o debug** (`__HAL_DBGMCU_FREEZE_IWDG`) |
 | Botão | PC13 com pull-up externo | KEY em PA0, sem pull-up | pull-up interno |
 | LED | ativo alto | PC13 ativo baixo | máscara `SMTC_LED_ACTIVE_LOW` em `smtc_hal_led.c` |
@@ -176,9 +176,24 @@ O trace sai pela USART2 (PA2), o que exige um adaptador USB-serial. Levar o trac
 nativa (como nas atividades do curso) é um passo posterior. Nesse caso, `trace_uart_tx()` deve
 enfileirar os dados e não transmitir direto da ISR.
 
-### 5.5 Baixo consumo
-O porte usa apenas Sleep/WFI (no FreeRTOS, a idle hook chama `__WFI()`). Usar STOP exigiria
-trocar o TIM5 pelo alarme do RTC (sub-segundos) como timer do modem.
+### 5.5 Baixo consumo (STOP)
+`hal_mcu_low_power_wait_ms_masked()` (em `smtc_hal_mcu.c`) entra em STOP até o fim da espera ou até o timer do
+modem, menos `HAL_STOP_WAKEUP_GUARD_MS` (3 ms). Na volta, religa HSE + PLL (~0,6 ms medidos) e espera o resto em
+Sleep, então o alarme do RTC dispara na hora certa. Esperas curtas (< `HAL_STOP_MIN_MS`) ficam só em Sleep.
+`hal_mcu_set_sleep_for_ms()` (bare-metal) e o `vPortSuppressTicksAndSleep()` do FreeRTOS
+(`configUSE_TICKLESS_IDLE 2`, em `rtos_hooks.c`) usam essa mesma função.
+
+- Para voltar ao comportamento antigo (só Sleep), compile com `CFLAGS="-DHAL_LOW_POWER_MODE=0"`.
+- `hal_mcu_get_lp_stats()` conta as entradas em STOP. Um STOP é "confirmado" quando, ao acordar, o núcleo está no
+  HSI, o que só acontece depois de um STOP. O exemplo FreeRTOS imprime esses contadores na linha `[lowpower]`.
+  Medido em 2026-12-08: 98 % do tempo em STOP com o ping-pong parado e durante a troca de pacotes, sem perder
+  nenhuma troca.
+- **O consumo não foi medido.** Com `HW_DEBUG_PROBE = 1` (o padrão do laboratório), o DBGMCU mantém clocks
+  ligados no STOP para o SWD continuar funcionando, e o consumo real fica bem acima do datasheet. Para medir,
+  compile com `-DHW_DEBUG_PROBE=0`. Nesse caso, o OpenOCD pode não conseguir conectar com a placa em STOP:
+  grave segurando o NRST (ou com `connect_assert_srst`).
+- O IWDG continua contando no STOP (~32 s). Os laços bare-metal dormem no máximo 1 s, e o FreeRTOS limita o
+  tickless a 10 s.
 
 ### 5.6 Sem suporte nesta versão
 FUOTA, Store & Forward e o exemplo `hw_modem`. Não ative `LBM_FUOTA` nem `LBM_STORE_AND_FORWARD`.
@@ -195,18 +210,18 @@ O USP já tem ganchos de RTOS, e com eles a integração fica simples:
 
 ```
             ISR (prio 6)                                   radio_task (prio máx.)
- EXTI1 (DIO do rádio) ─┐                                   ┌─────────────────────────────┐
- TIM5 (timer modem)  ──┼─> rp_*_irq_callback()             │ for(;;) {                   │
+ EXTI9 (DIO11, PB9) ──┐                                   ┌─────────────────────────────┐
+ RTC Alarm A (timer) ─┼─> rp_*_irq_callback()             │ for(;;) {                   │
                        │     └─> smtc_modem_hal_user_lbm_irq()  ──notify──>  run_engine()│
  EXTI0 (KEY) ──────────┴──> on_button_isr() ─────notify──────────> │   (callbacks pre/post)│
                                                            │   xTaskNotifyWait(≤1 s)     │
                                                            └─────────────────────────────┘
  smtc_rac_* API  ──>  protect/unprotect_api_call()  ==  mutex RECURSIVO (outras tarefas podem chamar a API)
- SysTick_Handler ──>  HAL_IncTick() + xPortSysTickHandler()
+ SysTick_Handler ──>  HAL_IncTick() + xPortSysTickHandler()   (parado no tickless idle: STOP)
  trace            ──>  hal_trace_lock()/unlock() == mutex (várias tarefas imprimindo)
 ```
 
 - Só a `radio_task` chama `smtc_rac_run_engine()`. Os callbacks da aplicação rodam dentro dela.
 - O mutex precisa ser **recursivo**: o callback pós-transação chama `smtc_rac_submit_radio_transaction()` de dentro do `run_engine()`.
 - **Não** chame `hal_mcu_disable_irq()` antes de `vTaskStartScheduler()`. Com PRIMASK setado, a instrução SVC gera HardFault.
-- `hal_mcu_set_sleep_for_ms()` é só para bare-metal, porque suspende o SysTick.
+- `hal_mcu_set_sleep_for_ms()` é só para bare-metal, porque suspende o SysTick. No FreeRTOS, o STOP vem do tickless idle (`vPortSuppressTicksAndSleep()` em `rtos_hooks.c`), que para o SysTick e depois corrige a contagem de ticks com o tempo medido pelo RTC.

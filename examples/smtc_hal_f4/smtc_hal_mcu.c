@@ -6,8 +6,11 @@
  * Main differences from smtc_hal_l4/smtc_hal_mcu.c:
  *  - Clock tree: HSE 25 MHz -> PLL -> SYSCLK 96 MHz (PLLQ = 48 MHz, ready for USB CDC later).
  *  - hal_mcu_wait_us() uses the DWT cycle counter instead of a NOP loop calibrated for 80 MHz.
- *  - Low power: STOP mode is NOT used (TIM5, the modem timer, does not run in STOP on the F4).
- *    hal_mcu_set_sleep_for_ms() uses the RTC wake-up timer + WFI (Sleep mode).
+ *  - Low power (HAL_LOW_POWER_MODE = 1, default): STOP mode with the low-power regulator and the flash powered
+ *    down. The modem timer is RTC Alarm A (the F411 has no LPTIM; TIM5 would stop in STOP), the sleep timeout is
+ *    the RTC wake-up timer. STOP ends HAL_STOP_WAKEUP_GUARD_MS before the deadline / modem timer, the clocks
+ *    (HSE + PLL) are restored and the rest is spent in Sleep mode, so timers fire on time despite the restart.
+ *    hal_mcu_low_power_wait_ms_masked() is shared with the FreeRTOS tickless idle (vPortSuppressTicksAndSleep).
  *  - SysTick_Handler is weak: a FreeRTOS application overrides it to also call
  *    xPortSysTickHandler() (see examples/main_examples/ping_pong_freertos_example).
  *
@@ -40,6 +43,12 @@
  */
 
 static void system_clock_config( void );
+static void mcu_enter_stop( void );
+static void mcu_clock_restore_after_stop( void );
+static bool mcu_irq_pending( void );
+
+static volatile bool      low_power_wait_enabled = true;
+static hal_mcu_lp_stats_t lp_stats               = { 0 };
 
 static bool lse_is_running = false;
 static void mcu_gpio_init( void );
@@ -96,14 +105,20 @@ void hal_mcu_init( void )
     // Initialize GPIOs
     mcu_gpio_init( );
 
-    // Initialize the modem timer (TIM5 replaces the L4 LPTIM1)
+    // Initialize the modem timer (RTC Alarm A replaces the L4 LPTIM1; started after hal_rtc_init())
     hal_lp_timer_init( HAL_LP_TIMER_ID_1 );
 
     // Initialize SPI for radio
     hal_spi_init( RADIO_SPI_ID, RADIO_SPI_MOSI, RADIO_SPI_MISO, RADIO_SPI_SCLK );
 
-    // Initialize RTC (for real time and wake-up timer)
+    // Initialize RTC (real time, wake-up timer, Alarm A = modem timer)
     hal_rtc_init( );
+
+#if( HAL_LOW_POWER_MODE == 1 )
+    // STOP mode settings: flash in power-down and low-power regulator in low-voltage mode while stopped
+    HAL_PWREx_EnableFlashPowerDown( );
+    HAL_PWREx_EnableLowRegulatorLowVoltage( );
+#endif
 }
 
 void hal_mcu_reset( void )
@@ -132,17 +147,81 @@ void hal_mcu_set_sleep_for_ms( const int32_t milliseconds )
         return;
     }
 
-    hal_rtc_wakeup_timer_set_ms( milliseconds );
-
-    // Sleep mode (not STOP): every peripheral keeps running, any enabled IRQ wakes the core.
-    // Called with IRQs masked (PRIMASK) by the bare-metal main loops: WFI still wakes up on a
-    // pending interrupt, which is then served when the caller re-enables IRQs.
+    // The bare-metal main loops call this with IRQs masked (PRIMASK); the porting tests call it with IRQs enabled.
+    // Either way the wait runs masked: an interrupt still ends WFI/STOP and is served when PRIMASK is restored.
+    CRITICAL_SECTION_BEGIN( );
     HAL_SuspendTick( );
+    hal_mcu_low_power_wait_ms_masked( ( uint32_t ) milliseconds );
+    HAL_ResumeTick( );
+    CRITICAL_SECTION_END( );
+}
+
+void hal_mcu_low_power_wait_ms_masked( const uint32_t milliseconds )
+{
+    const uint64_t start = hal_rtc_get_ticks( );
+    uint32_t       left  = milliseconds;
+
+    if( left == 0 )
+    {
+        return;
+    }
+
+#if( HAL_LOW_POWER_MODE == 1 )
+    // STOP until the deadline or the modem timer, minus the time needed to restart the clocks
+    int32_t        stop_ms   = ( int32_t ) left;
+    const int32_t  timer_ms  = hal_lp_timer_get_remaining_ms( HAL_LP_TIMER_ID_1 );
+    const bool     tim2_busy = hal_lp_timer_get_remaining_ms( HAL_LP_TIMER_ID_2 ) >= 0;  // TIM2 stops in STOP
+    if( ( timer_ms >= 0 ) && ( timer_ms < stop_ms ) )
+    {
+        stop_ms = timer_ms;
+    }
+    stop_ms -= HAL_STOP_WAKEUP_GUARD_MS;
+
+    if( ( stop_ms >= HAL_STOP_MIN_MS ) && !tim2_busy && low_power_wait_enabled )
+    {
+        hal_rtc_wakeup_timer_set_ms( stop_ms );
+        mcu_enter_stop( );
+        hal_rtc_wakeup_timer_stop( );
+        const bool guard_wakeup = hal_rtc_wakeup_timer_clear_flag( );
+
+        lp_stats.stop_ticks += hal_rtc_get_ticks( ) - start;
+        if( !guard_wakeup || mcu_irq_pending( ) )
+        {
+            return;  // woken up by an interrupt: let the caller serve it
+        }
+
+        // Woken up by our own guard: finish the wait in Sleep mode (clocks already running)
+        const uint32_t elapsed_ms = ( uint32_t ) ( ( ( hal_rtc_get_ticks( ) - start ) * 1000U ) >> 10 );
+        if( elapsed_ms >= left )
+        {
+            return;
+        }
+        left -= elapsed_ms;
+    }
+#endif
+
+    lp_stats.sleep_count++;
+    hal_rtc_wakeup_timer_set_ms( ( int32_t ) left );
     __DSB( );
     __WFI( );
-    HAL_ResumeTick( );
-
     hal_rtc_wakeup_timer_stop( );
+}
+
+void hal_mcu_disable_low_power_wait( void )
+{
+    low_power_wait_enabled = false;
+}
+
+void hal_mcu_enable_low_power_wait( void )
+{
+    low_power_wait_enabled = true;
+}
+
+void hal_mcu_get_lp_stats( hal_mcu_lp_stats_t* stats )
+{
+    CRITICAL_SECTION_BEGIN( );
+    *stats = lp_stats;
+    CRITICAL_SECTION_END( );
 }
 
 #ifdef USE_FULL_ASSERT
@@ -244,6 +323,77 @@ static void dwt_init( void )
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CYCCNT = 0;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+static void mcu_enter_stop( void )
+{
+    // The trace UART transmits with blocking calls: only the last byte can still be in the shift register
+    if( ( USART2->CR1 & USART_CR1_UE ) != 0 )
+    {
+        while( ( USART2->SR & USART_SR_TC ) == 0 )
+        {
+        }
+    }
+
+    lp_stats.stop_count++;
+    HAL_PWR_EnterSTOPMode( PWR_LOWPOWERREGULATOR_ON, PWR_STOPENTRY_WFI );
+
+    // Woken up: the core runs on HSI (16 MHz). In Sleep mode the clock would still be the PLL, so this proves
+    // that STOP was really entered.
+    if( ( RCC->CFGR & RCC_CFGR_SWS ) == RCC_CFGR_SWS_HSI )
+    {
+        lp_stats.stop_confirmed++;
+    }
+
+    const uint32_t c0 = DWT->CYCCNT;
+    mcu_clock_restore_after_stop( );
+    // Most of the restart runs at 16 MHz (HSI): cycles / 16 = us (slight over-estimate)
+    const uint32_t restore_us = ( DWT->CYCCNT - c0 ) / 16U;
+    if( restore_us > lp_stats.max_restore_us )
+    {
+        lp_stats.max_restore_us = restore_us;
+    }
+}
+
+static void mcu_clock_restore_after_stop( void )
+{
+    // STOP keeps the PLL configuration, the bus prescalers, the flash latency and the voltage scale: only
+    // HSE and PLL are off. Bounded waits: if HSE does not restart, reset instead of hanging.
+    uint32_t guard = 0;
+
+    RCC->CR |= RCC_CR_HSEON;
+    while( ( RCC->CR & RCC_CR_HSERDY ) == 0 )
+    {
+        if( ++guard > 2000000U )
+        {
+            hal_mcu_reset( );
+        }
+    }
+    RCC->CR |= RCC_CR_PLLON;
+    while( ( RCC->CR & RCC_CR_PLLRDY ) == 0 )
+    {
+        if( ++guard > 4000000U )
+        {
+            hal_mcu_reset( );
+        }
+    }
+    MODIFY_REG( RCC->CFGR, RCC_CFGR_SW, RCC_CFGR_SW_PLL );
+    while( ( RCC->CFGR & RCC_CFGR_SWS ) != RCC_CFGR_SWS_PLL )
+    {
+    }
+}
+
+static bool mcu_irq_pending( void )
+{
+    // Any enabled interrupt pending (other than the RTC wake-up timer, already cleared by the caller)?
+    for( uint32_t i = 0; i < 3; i++ )
+    {
+        if( ( NVIC->ISPR[i] & NVIC->ISER[i] ) != 0 )
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void mcu_gpio_init( void )

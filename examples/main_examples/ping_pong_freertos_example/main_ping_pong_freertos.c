@@ -116,11 +116,20 @@ static void status_task( void* arg )
     {
         vTaskDelayUntil( &last_wake, pdMS_TO_TICKS( STATUS_PERIOD_MS ) );
 
+        hal_mcu_lp_stats_t lp;
+        hal_mcu_get_lp_stats( &lp );
+        const uint32_t uptime_s = smtc_modem_hal_get_time_in_s( );
+
         SMTC_HAL_TRACE_INFO( "[status] uptime %lu s | heap free %u B (min %u B) | stack free: radio %u W, status %u W\n",
-                             ( unsigned long ) smtc_modem_hal_get_time_in_s( ), ( unsigned ) xPortGetFreeHeapSize( ),
+                             ( unsigned long ) uptime_s, ( unsigned ) xPortGetFreeHeapSize( ),
                              ( unsigned ) xPortGetMinimumEverFreeHeapSize( ),
                              ( unsigned ) uxTaskGetStackHighWaterMark( radio_task_handle ),
                              ( unsigned ) uxTaskGetStackHighWaterMark( status_task_handle ) );
+        SMTC_HAL_TRACE_INFO( "[lowpower] STOP %lu (confirmed %lu) | in STOP %lu s (%lu%%) | sleep %lu | max wake-up %lu us\n",
+                             ( unsigned long ) lp.stop_count, ( unsigned long ) lp.stop_confirmed,
+                             ( unsigned long ) ( lp.stop_ticks >> 10 ),
+                             ( unsigned long ) ( ( uptime_s > 0 ) ? ( ( lp.stop_ticks >> 10 ) * 100U / uptime_s ) : 0 ),
+                             ( unsigned long ) lp.sleep_count, ( unsigned long ) lp.max_restore_us );
     }
 }
 
@@ -131,7 +140,7 @@ static void status_task( void* arg )
 
 int main( void )
 {
-    // Clocks, GPIO, SPI, RTC, modem timer (TIM5), watchdog, UART traces
+    // Clocks, GPIO, SPI, RTC, modem timer (RTC Alarm A), watchdog, UART traces
     // NOTE: do not call hal_mcu_disable_irq() here: starting the scheduler with PRIMASK set
     // faults. FreeRTOS masks the IRQs it cares about (BASEPRI) from the first xTaskCreate()
     // until the scheduler starts.

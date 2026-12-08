@@ -109,6 +109,39 @@ void hal_rtc_wakeup_timer_stop( void );
  * hal to test wrapping
  */
 void hal_rtc_set_offset_to_test_wrapping( const uint32_t offset );
+
+/*!
+ * @brief Clear the wake-up timer flag (RTC, EXTI line 22 and NVIC pending bit)
+ *
+ * @returns true if the wake-up timer had expired
+ */
+bool hal_rtc_wakeup_timer_clear_flag( void );
+
+/*!
+ * @brief Raw RTC time base, in ticks of 1/1024 s (not affected by the test wrapping offset)
+ */
+uint64_t hal_rtc_get_ticks( void );
+
+/*!
+ * @brief Start RTC Alarm A: call `callback` (from the RTC_Alarm ISR) after `milliseconds`
+ *
+ * Used as the modem timer (HAL_LP_TIMER_ID_1): unlike TIM5, the RTC keeps running in STOP mode.
+ * Restarting replaces the previous request. Safe to call from an ISR.
+ */
+void hal_rtc_alarm_start_ms( const uint32_t milliseconds, void ( *callback )( void ) );
+
+/*!
+ * @brief Stop RTC Alarm A (the callback will not be called)
+ */
+void hal_rtc_alarm_stop( void );
+
+/*!
+ * @brief Time until RTC Alarm A fires, in ms (0 if due), or -1 if it is not running
+ */
+int32_t hal_rtc_alarm_get_remaining_ms( void );
+
+void hal_rtc_alarm_irq_enable( void );
+void hal_rtc_alarm_irq_disable( void );
 #ifdef __cplusplus
 }
 #endif

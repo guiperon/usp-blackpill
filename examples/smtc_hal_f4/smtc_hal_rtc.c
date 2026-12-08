@@ -60,9 +60,6 @@
 
 /* clang-format off */
 
-// MCU Wake Up Time
-#define MIN_ALARM_DELAY_IN_TICKS       3U              // in ticks
-
 // sub-second number of bits
 #define N_PREDIV_S                     10U
 
@@ -221,15 +218,184 @@ uint32_t hal_rtc_get_time_ms( void )
 
 void hal_rtc_wakeup_timer_set_ms( const int32_t milliseconds )
 {
-    uint32_t delay_ms_2_tick = rtc_ms_2_wakeup_timer_tick( milliseconds );
+    uint32_t delay_ms_2_tick = rtc_ms_2_wakeup_timer_tick( ( milliseconds > 0 ) ? milliseconds : 1 );
 
+    // Critical section: the Alarm A ISR also unlocks/relocks the RTC write protection (RTC_WPR); it must not run
+    // in the middle of the HAL sequence.
+    CRITICAL_SECTION_BEGIN( );
     HAL_RTCEx_DeactivateWakeUpTimer( &hal_rtc_handle );
     HAL_RTCEx_SetWakeUpTimer_IT( &hal_rtc_handle, delay_ms_2_tick, RTC_WAKEUPCLOCK_RTCCLK_DIV16 );
+    CRITICAL_SECTION_END( );
 }
 
 void hal_rtc_wakeup_timer_stop( void )
 {
+    CRITICAL_SECTION_BEGIN( );
     HAL_RTCEx_DeactivateWakeUpTimer( &hal_rtc_handle );
+    CRITICAL_SECTION_END( );
+}
+
+bool hal_rtc_wakeup_timer_clear_flag( void )
+{
+    const bool was_set = ( RTC->ISR & RTC_ISR_WUTF ) != 0;
+
+    RTC->ISR = ( ~( RTC_ISR_WUTF | RTC_ISR_INIT ) ) | ( RTC->ISR & RTC_ISR_INIT );
+    EXTI->PR = EXTI_PR_PR22;
+    NVIC_ClearPendingIRQ( RTC_WKUP_IRQn );
+    return was_set;
+}
+
+uint64_t hal_rtc_get_ticks( void )
+{
+    return rtc_get_timestamp_in_ticks( );  // raw time base, without the test wrapping offset
+}
+
+/*
+ * --- Alarm A: modem timer (HAL_LP_TIMER_ID_1) --------------------------------
+ *
+ * The F411 has no LPTIM and TIM5 stops in STOP mode, so the modem timer uses RTC Alarm A (LSE, keeps running in
+ * STOP). Resolution: 1 RTC tick = 1/1024 s. The alarm compares time-of-day + sub-seconds (date masked), so a long
+ * delay is split into segments of at most 12 h; the ISR re-arms until the target time is reached.
+ * Registers are written directly (no HAL lock): start/stop may be called from task context or from an ISR.
+ */
+
+#define RTC_TICKS_PER_DAY ( ( uint64_t ) SECONDS_IN_1DAY << N_PREDIV_S )
+#define RTC_ALARM_MAX_SEGMENT_TICKS ( ( uint64_t ) ( 12U * SECONDS_IN_1HOUR ) << N_PREDIV_S )
+
+static void ( *rtc_alarm_callback )( void ) = NULL;
+static volatile bool rtc_alarm_armed        = false;
+static uint64_t      rtc_alarm_target       = 0;
+
+static inline uint32_t rtc_bcd( const uint32_t value )
+{
+    return ( ( value / 10U ) << 4 ) | ( value % 10U );
+}
+
+static inline void rtc_alarm_clear_flags( void )
+{
+    RTC->ISR = ( ~( RTC_ISR_ALRAF | RTC_ISR_INIT ) ) | ( RTC->ISR & RTC_ISR_INIT );
+    EXTI->PR = EXTI_PR_PR17;
+}
+
+static void rtc_alarm_disable( void )
+{
+    RTC->WPR = 0xCA;
+    RTC->WPR = 0x53;
+    RTC->CR &= ~( RTC_CR_ALRAE | RTC_CR_ALRAIE );
+    RTC->WPR = 0xFF;
+    rtc_alarm_clear_flags( );
+    NVIC_ClearPendingIRQ( RTC_Alarm_IRQn );
+}
+
+// Program Alarm A for `at` (absolute RTC ticks). Must be called with interrupts masked.
+static void rtc_alarm_program( const uint64_t at )
+{
+    const uint32_t tod = ( uint32_t ) ( at % RTC_TICKS_PER_DAY );
+    const uint32_t sec = tod >> N_PREDIV_S;
+    const uint32_t ss  = PREDIV_S - ( tod & PREDIV_S );  // SSR counts down
+
+    RTC->WPR = 0xCA;
+    RTC->WPR = 0x53;
+    RTC->CR &= ~( RTC_CR_ALRAE | RTC_CR_ALRAIE );
+    while( ( RTC->ISR & RTC_ISR_ALRAWF ) == 0 )
+    {
+    }
+    RTC->ALRMAR = RTC_ALRMAR_MSK4 | ( rtc_bcd( sec / SECONDS_IN_1HOUR ) << RTC_ALRMAR_HU_Pos ) |
+                  ( rtc_bcd( ( sec / SECONDS_IN_1MINUTE ) % MINUTES_IN_1HOUR ) << RTC_ALRMAR_MNU_Pos ) |
+                  ( rtc_bcd( sec % SECONDS_IN_1MINUTE ) << RTC_ALRMAR_SU_Pos );
+    RTC->ALRMASSR = ALARM_SUBSECOND_MASK | ss;
+    rtc_alarm_clear_flags( );
+    RTC->CR |= RTC_CR_ALRAE | RTC_CR_ALRAIE;
+    RTC->WPR = 0xFF;
+
+    // If `at` was reached while programming, the match is gone: raise the IRQ by software instead.
+    if( rtc_get_timestamp_in_ticks( ) >= at )
+    {
+        NVIC_SetPendingIRQ( RTC_Alarm_IRQn );
+    }
+}
+
+static void rtc_alarm_arm_next_segment( const uint64_t now )
+{
+    const uint64_t remaining = rtc_alarm_target - now;
+    rtc_alarm_program( now + ( ( remaining > RTC_ALARM_MAX_SEGMENT_TICKS ) ? RTC_ALARM_MAX_SEGMENT_TICKS : remaining ) );
+}
+
+void hal_rtc_alarm_start_ms( const uint32_t milliseconds, void ( *callback )( void ) )
+{
+    // Round up to whole ticks: measured with this same RTC time base, the callback never runs early and runs
+    // at most one tick (< 1 ms) late.
+    uint64_t delay_ticks = ( ( ( uint64_t ) milliseconds << N_PREDIV_S ) + MSEC_NUMBER - 1U ) / MSEC_NUMBER;
+    if( delay_ticks == 0 )
+    {
+        delay_ticks = 1;
+    }
+
+    CRITICAL_SECTION_BEGIN( );
+    const uint64_t now = rtc_get_timestamp_in_ticks( );
+    rtc_alarm_callback = callback;
+    rtc_alarm_target   = now + delay_ticks;
+    rtc_alarm_armed    = true;
+    rtc_alarm_arm_next_segment( now );
+    CRITICAL_SECTION_END( );
+}
+
+void hal_rtc_alarm_stop( void )
+{
+    CRITICAL_SECTION_BEGIN( );
+    rtc_alarm_armed = false;
+    rtc_alarm_disable( );
+    CRITICAL_SECTION_END( );
+}
+
+int32_t hal_rtc_alarm_get_remaining_ms( void )
+{
+    int32_t remaining_ms = -1;
+
+    CRITICAL_SECTION_BEGIN( );
+    if( rtc_alarm_armed )
+    {
+        const uint64_t now = rtc_get_timestamp_in_ticks( );
+        remaining_ms       = ( now >= rtc_alarm_target )
+                                 ? 0
+                                 : ( int32_t ) ( ( ( rtc_alarm_target - now ) * MSEC_NUMBER ) >> N_PREDIV_S );
+    }
+    CRITICAL_SECTION_END( );
+    return remaining_ms;
+}
+
+void hal_rtc_alarm_irq_enable( void )
+{
+    HAL_NVIC_EnableIRQ( RTC_Alarm_IRQn );
+}
+
+void hal_rtc_alarm_irq_disable( void )
+{
+    HAL_NVIC_DisableIRQ( RTC_Alarm_IRQn );
+}
+
+void RTC_Alarm_IRQHandler( void )
+{
+    rtc_alarm_clear_flags( );
+
+    if( !rtc_alarm_armed )
+    {
+        return;  // stale match (stopped timer, or the same time-of-day on a later day)
+    }
+
+    const uint64_t now = rtc_get_timestamp_in_ticks( );
+    if( now < rtc_alarm_target )
+    {
+        rtc_alarm_arm_next_segment( now );  // long delay: next 12 h segment
+        return;
+    }
+
+    rtc_alarm_armed = false;
+    rtc_alarm_disable( );
+    if( rtc_alarm_callback != NULL )
+    {
+        rtc_alarm_callback( );
+    }
 }
 void hal_rtc_set_offset_to_test_wrapping( uint32_t offset )
 {
@@ -324,12 +490,20 @@ void HAL_RTC_MspInit( RTC_HandleTypeDef* rtc_handle )
     __HAL_RCC_RTC_ENABLE( );
     HAL_NVIC_SetPriority( RTC_WKUP_IRQn, HAL_IRQ_PRIO_RTC_WAKEUP, 0 );
     HAL_NVIC_EnableIRQ( RTC_WKUP_IRQn );
+
+    // Alarm A = modem timer: EXTI line 17 (rising edge) wakes the MCU from STOP. Same priority as the radio DIO
+    // EXTI (HAL_IRQ_PRIO_MODEM) so that the two modem interrupts never preempt each other.
+    EXTI->IMR |= EXTI_IMR_MR17;
+    EXTI->RTSR |= EXTI_RTSR_TR17;
+    HAL_NVIC_SetPriority( RTC_Alarm_IRQn, HAL_IRQ_PRIO_MODEM, 0 );
+    HAL_NVIC_EnableIRQ( RTC_Alarm_IRQn );
 }
 
 void HAL_RTC_MspDeInit( RTC_HandleTypeDef* rtc_handle )
 {
     __HAL_RCC_RTC_DISABLE( );
     HAL_NVIC_DisableIRQ( RTC_WKUP_IRQn );
+    HAL_NVIC_DisableIRQ( RTC_Alarm_IRQn );
 }
 static uint32_t rtc_get_offset_to_test_wrapping( void )
 {

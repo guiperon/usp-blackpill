@@ -32,6 +32,7 @@
 #include "smtc_modem_hal.h"
 #include "smtc_hal_dbg_trace.h"
 #include "smtc_hal_mcu.h"
+#include "smtc_hal_rtc.h"
 
 #include "app_rtos.h"
 
@@ -152,8 +153,60 @@ void SysTick_Handler( void )
 
 void vApplicationIdleHook( void )
 {
-    // Nothing to do: sleep until the next interrupt (SysTick, radio, timer, button...)
+    // Short idle periods (< configEXPECTED_IDLE_TIME_BEFORE_SLEEP ticks): Sleep until the next interrupt.
+    // Longer ones go through vPortSuppressTicksAndSleep() below.
     __WFI( );
+}
+
+// Longest tickless wait: well under the RTC wake-up timer range (~32 s) and the IWDG timeout (~32 s)
+#define RTOS_MAX_SUPPRESSED_TICKS ( pdMS_TO_TICKS( 10000 ) )
+
+void vPortSuppressTicksAndSleep( TickType_t expected_idle_ticks )
+{
+    static uint32_t ms_remainder = 0;  // sub-ms part of the RTC ticks, carried to the next call
+
+    if( expected_idle_ticks > RTOS_MAX_SUPPRESSED_TICKS )
+    {
+        expected_idle_ticks = RTOS_MAX_SUPPRESSED_TICKS;
+    }
+
+    __disable_irq( );
+    __DSB( );
+    __ISB( );
+
+    // A task became ready (or a context switch is pending) since the kernel decided to sleep
+    if( eTaskConfirmSleepModeStatus( ) == eAbortSleep )
+    {
+        __enable_irq( );
+        return;
+    }
+
+    // Stop the kernel tick; a tick that was already pending is covered by the RTC measurement below
+    SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk;
+
+    const uint64_t t0 = hal_rtc_get_ticks( );
+    hal_mcu_low_power_wait_ms_masked( ( uint32_t ) expected_idle_ticks * portTICK_PERIOD_MS );
+    const uint64_t t1 = hal_rtc_get_ticks( );
+
+    // RTC ticks (1/1024 s) -> kernel ticks (1 ms), keeping the remainder so that time does not drift
+    const uint64_t scaled  = ( ( t1 - t0 ) * 1000U ) + ms_remainder;
+    TickType_t     elapsed = ( TickType_t ) ( scaled >> 10 );
+    ms_remainder           = ( uint32_t ) ( scaled & 0x3FFU );
+    if( elapsed >= expected_idle_ticks )
+    {
+        // Leave the last tick to SysTick: the kernel requires tick count <= next unblock time
+        elapsed      = expected_idle_ticks - 1;
+        ms_remainder = 0;
+    }
+
+    vTaskStepTick( elapsed );
+    uwTick += elapsed;  // HAL tick (HAL_GetTick timeouts), fed by SysTick_Handler as well
+
+    SysTick->VAL = 0;
+    SysTick->CTRL |= SysTick_CTRL_ENABLE_Msk;
+
+    __enable_irq( );  // the interrupt that ended the wait (if any) is served here
 }
 
 void vApplicationStackOverflowHook( TaskHandle_t task, char* task_name )

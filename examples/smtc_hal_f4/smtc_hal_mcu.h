@@ -106,6 +106,30 @@ extern "C" {
  */
 #define HAL_MCU_SYSCLK_HZ 96000000U
 
+// 1: idle waits use STOP mode (default); 0: Sleep mode only (WFI, every clock keeps running)
+#ifndef HAL_LOW_POWER_MODE
+#define HAL_LOW_POWER_MODE 1
+#endif
+
+// STOP ends this long before the deadline / modem timer: time to restart HSE + PLL (measured: see README)
+#ifndef HAL_STOP_WAKEUP_GUARD_MS
+#define HAL_STOP_WAKEUP_GUARD_MS 3
+#endif
+
+// Shorter waits use Sleep mode: STOP would not save anything
+#ifndef HAL_STOP_MIN_MS
+#define HAL_STOP_MIN_MS 2
+#endif
+
+typedef struct hal_mcu_lp_stats_s
+{
+    uint32_t stop_count;      // STOP entries
+    uint32_t stop_confirmed;  // wake-ups that found the core on HSI, i.e. STOP really happened
+    uint32_t sleep_count;     // waits (or wait remainders) done in Sleep mode
+    uint64_t stop_ticks;      // time spent in STOP (incl. clock restart), RTC ticks of 1/1024 s
+    uint32_t max_restore_us;  // longest HSE + PLL restart after STOP
+} hal_mcu_lp_stats_t;
+
 /*
  * -----------------------------------------------------------------------------
  * --- PUBLIC TYPES ------------------------------------------------------------
@@ -161,6 +185,20 @@ void hal_mcu_wait_us( const int32_t microseconds );
  * \param[IN] milliseconds Number of milliseconds to stay in sleep mode
  */
 void hal_mcu_set_sleep_for_ms( const int32_t milliseconds );
+
+/*!
+ * @brief Wait in low power for at most `milliseconds`, returning early on any interrupt
+ *
+ * Must be called with interrupts masked (PRIMASK): a pending interrupt ends the wait and is served when the
+ * caller unmasks. Uses STOP mode when the wait is long enough (see HAL_LOW_POWER_MODE), Sleep mode otherwise.
+ * Used by hal_mcu_set_sleep_for_ms() and by the FreeRTOS tickless idle.
+ */
+void hal_mcu_low_power_wait_ms_masked( const uint32_t milliseconds );
+
+/*!
+ * @brief Low-power counters since boot (to check that STOP is really used, without a current meter)
+ */
+void hal_mcu_get_lp_stats( hal_mcu_lp_stats_t* stats );
 
 /*!
  * Suspend low power process and avoid looping on it

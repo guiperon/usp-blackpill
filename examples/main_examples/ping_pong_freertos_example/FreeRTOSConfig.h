@@ -16,7 +16,10 @@ extern uint32_t SystemCoreClock;
 /* ---------------------------------------------------------------- scheduler */
 #define configUSE_PREEMPTION 1
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION 1
-#define configUSE_TICKLESS_IDLE 0
+/* Tickless idle with a port-specific vPortSuppressTicksAndSleep() (rtos_hooks.c): SysTick is stopped and the MCU
+ * enters STOP mode (RTC wake-up timer / RTC alarm / radio DIO / button wake it up). */
+#define configUSE_TICKLESS_IDLE 2
+#define configEXPECTED_IDLE_TIME_BEFORE_SLEEP 5
 #define configCPU_CLOCK_HZ ( SystemCoreClock )
 #define configTICK_RATE_HZ ( ( TickType_t ) 1000 )
 #define configMAX_PRIORITIES 5

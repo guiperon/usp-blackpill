@@ -111,6 +111,11 @@ void hal_lp_timer_stop( hal_lp_timer_id_t id );
  *
  * \param [in] id Low power timer id
  */
+/*!
+ * @brief Time until the timer fires, in ms (0 if due or, for TIM2, if running), or -1 if it is not running
+ */
+int32_t hal_lp_timer_get_remaining_ms( hal_lp_timer_id_t id );
+
 void hal_lp_timer_irq_enable( hal_lp_timer_id_t id );
 
 /*!
