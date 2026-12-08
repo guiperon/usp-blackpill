@@ -21,3 +21,5 @@ Port of Semtech USP v1.2.1 to the WeAct Black Pill (STM32F411CEU6). Read README_
 - Low power is STOP (`hal_mcu_low_power_wait_ms_masked()`, shared by bare-metal sleep and FreeRTOS tickless idle); `-DHAL_LOW_POWER_MODE=0` falls back to Sleep.
 - Only the radio task calls `smtc_rac_run_engine()`; no SPI access from ISRs.
 - Validate in order: porting_tests (all OK) -> ping_pong bare-metal -> ping_pong_freertos.
+- `main` is the stable default branch: work on a branch and open a PR into `main` (convention, not enforced).
+- GitHub: always target the fork (`gh ... --repo guiperon/usp-blackpill`); never open PRs/releases on upstream Lora-net/usp.
