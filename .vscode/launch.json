@@ -2,67 +2,37 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "FPB-RA0E2: periodical_uplink",
-            "cwd": "${workspaceFolder}",
-            "executable": "${workspaceFolder}/build_fpb_ra0e2/periodical_uplink",
-            "request": "launch",
-            "type": "cortex-debug",
-            "servertype": "jlink",
-            "device": "R7FA0E209",
-            "interface": "swd",
-            "svdFile": "${workspaceFolder}/examples/mcu_drivers/renesas_ra0e2/svd/R7FA0E209.svd",
-            "runToEntryPoint": "main",
-            // "armToolchainPath": "/opt/arm-gnu-toolchain-13.2.Rel1-x86_64-arm-none-eabi/bin",
-            "gdbPath": "gdb-multiarch",
-            "liveWatch": {
-                "enabled": true,
-                "samplesPerSecond": 4
-            }
-        },
-        {
-            "name": "FPB-RA0E2: porting_tests",
-            "cwd": "${workspaceFolder}",
-            "executable": "${workspaceFolder}/build_fpb_ra0e2/porting_tests",
-            "request": "launch",
-            "type": "cortex-debug",
-            "servertype": "jlink",
-            "device": "R7FA0E209",
-            "interface": "swd",
-            "svdFile": "${workspaceFolder}/examples/mcu_drivers/renesas_ra0e2/svd/R7FA0E209.svd",
-            "runToEntryPoint": "main",
-            // "armToolchainPath": "/opt/arm-gnu-toolchain-13.2.Rel1-x86_64-arm-none-eabi/bin",
-            "gdbPath": "gdb-multiarch",
-            "liveWatch": {
-                "enabled": true,
-                "samplesPerSecond": 4
-            }
-        },
-        {
-            "name": "STM32L476RG with openocd",
+            "name": "Black Pill F411 (OpenOCD)",
             "type": "cortex-debug",
             "request": "launch",
             "cwd": "${workspaceFolder}",
-            "executable": "${workspaceFolder}/build/immediate_radio_access",
-            "linux": {
-                "gdbPath": "gdb-multiarch"
-            }
-            "device": "STM32L476RG",
-            "runToEntryPoint": "main",
+            "executable": "${workspaceFolder}/build_${input:example}/${input:example}",
+            "device": "STM32F411CE",
             "servertype": "openocd",
-            "configFiles": [
-                "interface/stlink.cfg",
-                "target/stm32l4x.cfg"
-            ],
-            // "openOCDLaunchCommands": [
-            //     "hla_serial  066FFF555185754867183436"
-            // ],
-            "liveWatch": {
-                "enabled": true,
-                "samplesPerSecond": 4
-            },
-            "svdFile": "${workspaceFolder}/examples/mcu_drivers/core/STM32L4xx/STM32L4x6.svd",
-            "showDevDebugOutput": "raw",
-            // "preLaunchTask": "build",
+            "configFiles": ["interface/stlink.cfg", "target/stm32f4x.cfg"],
+            "openOCDLaunchCommands": ["adapter usb location ${input:stlink}"],
+            "runToEntryPoint": "main",
+            "gdbPath": "arm-none-eabi-gdb",
+            "preLaunchTask": "Build (Black Pill)"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "example",
+            "type": "pickString",
+            "description": "Exemplo a depurar (build dir: build_<exemplo>)",
+            "default": "porting_tests",
+            "options": ["porting_tests", "ping_pong", "ping_pong_freertos"]
+        },
+        {
+            "id": "stlink",
+            "type": "pickString",
+            "description": "ST-Link (local USB: veja /sys/bus/usb/devices, vendor 0483)",
+            "default": "1-9.3.2",
+            "options": [
+                { "label": "Placa 1 (1-9.3.2, /dev/ttyUSB1)", "value": "1-9.3.2" },
+                { "label": "Placa 2 (1-9.3.4, /dev/ttyUSB0)", "value": "1-9.3.4" }
+            ]
         }
     ]
 }
