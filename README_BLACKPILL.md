@@ -200,6 +200,15 @@ Sleep, então o alarme do RTC dispara na hora certa. Esperas curtas (< `HAL_STOP
   - A corrente da placa inclui o LED de alimentação (~1–2 mA), o regulador, o conversor USB-serial e o LR2021.
     O número que interessa é a diferença entre os dois builds. Para ver os µA do próprio MCU, alimente direto o
     3,3 V e desligue o LED.
+- Casos-limite testados em 2026-12-08, nas duas placas, com um firmware de teste temporário: virada de meia-noite,
+  de ano e de fevereiro em ano bissexto (calendário monotônico), timers que terminam exatamente em 00:00:00,
+  STOP atravessando a meia-noite, alarmes longos divididos em segmentos (com segmento reduzido para 5 s), stop e
+  restart, e 3000 timers de 1 a 3 ms, todos no tick exato. O comparador do alarme do RTC perde um alvo a menos de
+  2 ticks de distância. Nesse caso, `rtc_alarm_program()` espera o tick (no máximo ~1 ms) e dispara a IRQ por
+  software.
+- Para testar sem apertar o KEY: com a placa em STOP, os periféricos não respondem ao SWD. Pare o núcleo, escreva
+  no `EXTI_SWIER` e continue:
+  `openocd ... -c "init; halt; mww 0x40013C10 0x1; resume; exit"`.
 - O IWDG continua contando no STOP (~32 s). Os laços bare-metal dormem no máximo 1 s, e o FreeRTOS limita o
   tickless a 10 s.
 
