@@ -1,175 +1,48 @@
 {
-	"version": "2.0.0",
-	"tasks": [
+    "version": "2.0.0",
+    "inputs": [
         {
-            "label": "clean",
-            "type": "shell",
-            "options": {
-                "cwd": "${workspaceFolder:USP}"
-            },
-            "command": "rm -Rf ./build/",
-            "windows": {
-                "command": "cmd /c \"if exist build rmdir /S /Q build\""
-            },
-            "hide": true
+            "id": "example",
+            "type": "pickString",
+            "description": "Exemplo a compilar (build dir: build_<exemplo>)",
+            "default": "porting_tests",
+            "options": ["porting_tests", "ping_pong", "ping_pong_freertos"]
         },
         {
-            "label": "Config rttof manager",
-            "type": "shell",
-            "dependsOn": ["clean"],
-            "options": {
-                "cwd": "${workspaceFolder:USP}",
-                "env": {
-                    "CFLAGS": "-DCONTINUOUS_RANGING=false"
-                }
-            },
-            "command": "cmake",
-            "args": [
-                "-L",
-                "-S ./examples",
-                "-B build",
-                "-DAPP=RTTOF",
-                "-DCMAKE_BUILD_TYPE=Debug",
-                "-DBOARD=NUCLEO_L476",
-                "-DRAC_RADIO=${input:racRadio}",
-                "-DRANGING_DEVICE_MODE=MANAGER",
-                "-DPERIODIC_UPLINK=false",
-                "-UCMAKE_C_FLAGS",
-                "-G Ninja"
-            ],
-            "windows": {
-                "args": [
-                    "-L",
-                    "-S .\\examples",
-                    "-B build",
-                    "-DAPP=RTTOF",
-                    "-DCMAKE_BUILD_TYPE=Debug",
-                    "-DBOARD=NUCLEO_L476",
-                    "-DRAC_RADIO=${input:racRadio}",
-                    "-DRANGING_DEVICE_MODE=MANAGER",
-                    "-DPERIODIC_UPLINK=false",
-                    "-UCMAKE_C_FLAGS",
-                    "-G Ninja"
-                ],
-            },
-            "problemMatcher": [],
-            "hide": true
-        },
-        {
-            "label": "Config rttof subordinate",
-            "type": "shell",
-            "dependsOn": ["clean"],
-            "options": {
-                "cwd": "${workspaceFolder:USP}",
-                "env": {
-                    "CFLAGS": "-DCONTINUOUS_RANGING=false"
-                }
-            },
-            
-            "command": "cmake",
-            "args": [
-                "-L",
-                "-S ./examples",
-                "-B build",
-                "-DAPP=RTTOF",
-                "-DCMAKE_BUILD_TYPE=Debug",
-                "-DBOARD=NUCLEO_L476",
-                "-DRAC_RADIO=${input:racRadio}",
-                "-DRANGING_DEVICE_MODE=SUBORDINATE",
-                "-DPERIODIC_UPLINK=false",
-                "-UCMAKE_C_FLAGS",
-                "-G Ninja"
-            ],
-            "windows": {
-                "args": [
-                "-L",
-                "-S .\\examples",
-                "-B build",
-                "-DAPP=RTTOF",
-                "-DCMAKE_BUILD_TYPE=Debug",
-                "-DBOARD=NUCLEO_L476",
-                "-DRAC_RADIO=${input:racRadio}",
-                "-DRANGING_DEVICE_MODE=SUBORDINATE",
-                "-DPERIODIC_UPLINK=false",
-                "-UCMAKE_C_FLAGS",
-                "-G Ninja"
-                ],
-            },
-            "problemMatcher": [],
-            "hide": true
-        },
-        {
-            "label": "Build rttof manager",
-            "type": "shell",
-            "dependsOn": ["Config rttof manager"],
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            },
-            "options": {
-                "cwd": "${workspaceFolder:USP}"
-            },
-            
-            "command": "cmake --build build --target example",
-            "problemMatcher": [],
-            "hide": false
-        },
-        {
-            "label": "Build rttof subordinate",
-            "type": "shell",
-            "dependsOn": ["Config rttof subordinate"],
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            },
-            "options": {
-                "cwd": "${workspaceFolder:USP}"
-            },
-
-            "command": "cmake --build build --target example",
-            "problemMatcher": [],
-            "hide": false
+            "id": "stlink",
+            "type": "pickString",
+            "description": "ST-Link (local USB: veja /sys/bus/usb/devices, vendor 0483)",
+            "default": "1-9.3.2",
+            "options": [
+                { "label": "Placa 1 (1-9.3.2, /dev/ttyUSB1)", "value": "1-9.3.2" },
+                { "label": "Placa 2 (1-9.3.4, /dev/ttyUSB0)", "value": "1-9.3.4" }
+            ]
         }
     ],
-    "inputs": [
-		{
-			"id": "racRadio",
-			"type": "pickString",
-			"description": "Select rac",
-			"options": [
-				{
-					"label": "sx1261",
-					"value": "sx1261"
-				},
-                {
-					"label": "sx1262",
-					"value": "sx1262"
-				},
-                {
-					"label": "sx1268",
-					"value": "sx1268"
-				},
-                {
-					"label": "lr1110",
-					"value": "lr1110"
-				},
-                {
-					"label": "lr1120",
-					"value": "lr1120"
-				},
-                {
-					"label": "lr1121",
-					"value": "lr1121"
-				},
-                {
-                    "label": "lr2021",
-                    "value": "lr2021"
-                },
-                {
-                    "label": "lr2022",
-                    "value": "lr2022"
-                }
-			]
-		}
+    "tasks": [
+        {
+            "label": "Config (Black Pill)",
+            "type": "shell",
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "cmake --fresh -S examples/main_examples/${input:example}_example -B build_${input:example} -G Ninja -DBOARD=BLACKPILL_F411 -DRAC_RADIO=lr2021 -DCMAKE_BUILD_TYPE=Debug",
+            "problemMatcher": []
+        },
+        {
+            "label": "Build (Black Pill)",
+            "type": "shell",
+            "dependsOn": ["Config (Black Pill)"],
+            "group": { "kind": "build", "isDefault": true },
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "ninja -C build_${input:example}",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "Flash (Black Pill)",
+            "type": "shell",
+            "dependsOn": ["Build (Black Pill)"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "openocd -f interface/stlink.cfg -c \"adapter usb location ${input:stlink}\" -f target/stm32f4x.cfg -c \"program build_${input:example}/${input:example} verify reset exit\"",
+            "problemMatcher": []
+        }
     ]
 }
